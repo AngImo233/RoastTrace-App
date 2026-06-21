@@ -2,6 +2,13 @@
 
 This file records public RoastTrace web app updates.
 
+## V1.16 - 2026-06-21
+
+- Kept the home eyebrow and T. S. Eliot quote in English for every interface language.
+- Marked the home quote area as non-translatable so future language updates do not alter it.
+- Fixed live roast temperature typing on mobile by separating manual entry from formatted slider updates.
+- Updated cached assets to v70 so existing users can detect and load this release.
+
 ## V1.15 - 2026-06-14
 
 - Improved Japanese mobile typography for headings, cards, labels, and smaller screens.

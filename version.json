@@ -1,5 +1,5 @@
 {
-  "version": "V1.15",
-  "releasedAt": "2026-06-14",
-  "notes": "Improved Japanese mobile typography and shortened long interface copy for better wrapping."
+  "version": "V1.16",
+  "releasedAt": "2026-06-21",
+  "notes": "Keeps the home quote in English for every language and fixes live temperature typing on mobile."
 }

@@ -309,7 +309,7 @@ function tempInput(m, value = "") {
   const config = tempSettings(m);
   const current = formatControlValue(value || m.chargeTemp || config.min, config.step);
   return `<div class="temp-wheel">
-    <div class="temp-readout"><span>当前温度</span><input id="live-temperature" class="temp-main-input" data-temp-output inputmode="decimal" type="number" min="${esc(config.min)}" max="${esc(config.max)}" step="${esc(config.step)}" value="${esc(current)}"><b>°C</b></div>
+    <div class="temp-readout"><span>当前温度</span><input id="live-temperature" class="temp-main-input" data-temp-output inputmode="decimal" type="text" pattern="[0-9]*[.]?[0-9]*" value="${esc(current)}"><b>°C</b></div>
     <div class="temp-stepper">
       <button type="button" data-temp-adjust="-1">−1</button>
       <button type="button" data-temp-adjust="-0.1">−0.1</button>
@@ -325,15 +325,19 @@ function setLiveTemperature(raw, formatInput = true) {
   if (!state.active) return;
   const m = machine(state.active.machineId);
   const config = tempSettings(m);
-  const num = Number(raw);
+  const text = String(raw ?? "").trim();
+  if (!text) return;
+  const num = Number(text);
   if (!Number.isFinite(num)) return;
-  const clamped = Math.min(config.max, Math.max(config.min, num));
+  const inRange = num >= Number(config.min) && num <= Number(config.max);
+  if (!formatInput && !inRange) return;
+  const clamped = formatInput ? Math.min(config.max, Math.max(config.min, num)) : num;
   const value = formatControlValue(clamped, config.step);
   state.active.tempValue = value;
   const output = document.querySelector("[data-temp-output]");
   const slider = document.querySelector("[data-temp-slider]");
   const input = document.querySelector("#live-temperature");
-  if (output) {
+  if (output && (formatInput || output !== input)) {
     if (output instanceof HTMLInputElement) output.value = value;
     else output.textContent = value;
   }
@@ -346,7 +350,7 @@ const feedbackUrl = "https://docs.google.com/forms/d/e/1FAIpQLSerqRT8IalIOMgOuqq
 const feedbackEmail = "ouokubou@gmail.com";
 const publicAppUrl = "https://angimo233.github.io/RoastTrace-App/";
 const publicRepoUrl = "https://github.com/AngImo233/RoastTrace-App";
-const APP_VERSION = "V1.15";
+const APP_VERSION = "V1.16";
 const ANALYTICS_MEASUREMENT_ID = "G-H4G7309WFC";
 function liveMachineQuick(m) {
   return `<div class="sheet-backdrop" data-close-live-machine-settings></div>
@@ -430,6 +434,7 @@ Object.assign(translations.ja, {
 });
 Object.assign(translations.en, {
   "每台机器，":"Each roaster",
+  "已记录温度":"Temperature logged",
   "使用自己的记录方式。":"gets its own logging style.",
   "把豆子的资料，":"Keep bean details",
   "留在烘焙记录里。":"inside the roast log.",
@@ -440,6 +445,7 @@ Object.assign(translations.en, {
 });
 Object.assign(translations.ja, {
   "每台机器，":"焙煎機ごとに、",
+  "已记录温度":"温度を記録しました",
   "使用自己的记录方式。":"専用の記録方法を使う。",
   "把豆子的资料，":"豆の情報を、",
   "留在烘焙记录里。":"焙煎記録に残す。",
@@ -451,11 +457,7 @@ Object.assign(translations.ja, {
   "コーヒー豆の来歴を、":"豆の情報を、",
   "各バッチの記録と一緒に残す。":"焙煎記録に残す。"
 });
-const homeQuote = () => state.language === "ja"
-  ? "私はコーヒースプーンで<br>人生を測ってきた。<small>— T. S. Eliot</small>"
-  : state.language === "en"
-    ? "I have measured out my life<br>with coffee spoons.<small>— T. S. Eliot</small>"
-    : "我用咖啡勺<br>量尽了我的人生。<small>— T. S. Eliot</small>";
+const homeQuote = () => "I have measured out my life<br>with coffee spoons.<small>— T. S. Eliot</small>";
 
 function translatePage() {
   const dictionary = translations[state.language];
@@ -464,6 +466,7 @@ function translatePage() {
   const walker = document.createTreeWalker(app, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const node = walker.currentNode;
+    if (node.parentElement?.closest("[data-no-translate]")) continue;
     replacements.forEach(([source, target]) => { if (node.textContent.includes(source)) node.textContent = node.textContent.replaceAll(source, target); });
   }
   app.querySelectorAll("[placeholder]").forEach((element) => replacements.forEach(([source, target]) => { if (element.placeholder.includes(source)) element.placeholder = element.placeholder.replaceAll(source, target); }));
@@ -475,8 +478,8 @@ function home() {
   const latest = state.batches.slice().sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0))[0];
   return shell(`
     <header class="topbar"><div class="brand"><img src="./icon-roastlog.png" alt="">RoastTrace</div><button class="icon-btn" data-route="search">⌕</button></header>
-    <div class="eyebrow">精品咖啡烘焙记录</div>
-    <h1 class="home-quote">${homeQuote()}</h1>
+    <div class="eyebrow" data-no-translate>SPECIALTY COFFEE ROAST LOG</div>
+    <h1 class="home-quote" data-no-translate>${homeQuote()}</h1>
     <section class="hero-card">
       <p class="subtle">快速开始</p>
       <h2>新建烘焙记录</h2>
@@ -1970,5 +1973,5 @@ function bind() {
 }
 
 setupAnalytics();
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js?v=69");
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js?v=70");
 render();
