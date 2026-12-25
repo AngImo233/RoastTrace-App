@@ -2,6 +2,13 @@
 
 This file records public RoastTrace web app updates.
 
+## V1.17 - 2026-12-25
+
+- Added a live curve during roasting with smoothed RoR (rate of rise).
+- Added reference-curve overlay from a previous batch, with temperature deviation shown in color.
+- Added voice logging (temperatures and key events) where the browser supports speech recognition, with a manual fallback message otherwise.
+- Updated cached assets to v71 so existing users can detect and load this release.
+
 ## V1.16 - 2026-06-21
 
 - Kept the home eyebrow and T. S. Eliot quote in English for every interface language.

@@ -565,3 +565,18 @@ p { margin: 0; }
   .print-compact .compare-temp-row { grid-template-columns: 34px 42px minmax(0, 1fr) 42px minmax(0, 1fr); min-height: 17px; padding: 0 4px; gap: 3px; font-size: 7.2px; }
   .print-compact .compare-temp-row.header { min-height: 18px; font-size: 7px; }
 }
+.reference-key { color: #7a6a9a; }
+.reference-key::before { background: repeating-linear-gradient(90deg, #8b7ab0 0 5px, transparent 5px 9px); }
+.reference-line { stroke: #8b7ab0; stroke-width: 2.2; stroke-dasharray: 6 5; opacity: .85; }
+.live-curve .reference-row { display: flex; align-items: stretch; gap: 10px; margin-bottom: 10px; }
+.live-curve .reference-row label { flex: 1; display: grid; gap: 5px; font-size: 12px; font-weight: 800; color: var(--muted); }
+.live-curve .reference-row select { width: 100%; min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--cream); color: inherit; font: inherit; }
+.deviation-badge { display: grid; align-content: center; gap: 1px; min-width: 104px; padding: 7px 10px; border-radius: 12px; text-align: center; font-size: 11px; font-weight: 800; }
+.deviation-badge b { font-size: 18px; line-height: 1.1; }
+.deviation-ok { background: rgba(95,146,128,.18); color: #3f6d5b; }
+.deviation-warn { background: rgba(217,164,65,.22); color: #8a6414; }
+.deviation-bad { background: rgba(192,72,52,.16); color: #9c3a28; }
+.voice-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.voice-btn { min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: 999px; background: var(--cream); color: inherit; font-weight: 850; }
+.voice-btn.listening { background: #9c3a28; border-color: #9c3a28; color: #fff8ef; }
+.voice-status { flex: 1; color: var(--muted); font-size: 12px; line-height: 1.45; }

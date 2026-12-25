@@ -1,5 +1,5 @@
-const CACHE = "roast-journal-v70";
-const ASSETS = ["./", "./index.html", "./styles.css?v=70", "./app.js?v=70", "./manifest.webmanifest?v=70", "./icon-roastlog.png?v=70", "./feedback-qr.png?v=70", "./app-qr.png?v=70", "./version.json?v=70"];
+const CACHE = "roast-journal-v71";
+const ASSETS = ["./", "./index.html", "./styles.css?v=71", "./app.js?v=71", "./manifest.webmanifest?v=71", "./icon-roastlog.png?v=71", "./feedback-qr.png?v=71", "./app-qr.png?v=71", "./version.json?v=71"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));

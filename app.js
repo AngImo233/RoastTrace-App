@@ -65,6 +65,9 @@ const load = () => {
 };
 let state = load();
 let interval;
+let voiceRecognition = null;
+let voiceListening = false;
+let voiceStatusText = "";
 
 const save = () => localStorage.setItem(STORE, JSON.stringify(state));
 const esc = (value = "") => String(value).replace(/[&<>"']/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#039;" }[c]));
@@ -350,7 +353,7 @@ const feedbackUrl = "https://docs.google.com/forms/d/e/1FAIpQLSerqRT8IalIOMgOuqq
 const feedbackEmail = "ouokubou@gmail.com";
 const publicAppUrl = "https://angimo233.github.io/RoastTrace-App/";
 const publicRepoUrl = "https://github.com/AngImo233/RoastTrace-App";
-const APP_VERSION = "V1.16";
+const APP_VERSION = "V1.17";
 const ANALYTICS_MEASUREMENT_ID = "G-H4G7309WFC";
 function liveMachineQuick(m) {
   return `<div class="sheet-backdrop" data-close-live-machine-settings></div>
@@ -456,6 +459,13 @@ Object.assign(translations.ja, {
   "COFFEE LIBRARY":"コーヒー豆ライブラリ",
   "コーヒー豆の来歴を、":"豆の情報を、",
   "各バッチの記録と一緒に残す。":"焙煎記録に残す。"
+});
+
+Object.assign(translations.ja, {
+  "实时曲线":"リアルタイムカーブ","参考曲线":"参考カーブ","不使用参考曲线":"参考カーブなし","同豆":"同じ豆","与参考偏差":"参考との差","接近参考曲线":"参考カーブに近い","高于参考曲线":"参考カーブより高い","低于参考曲线":"参考カーブより低い","语音记录":"音声記録","开始语音":"音声開始","停止语音":"音声停止","聆听中…说出温度或一爆、二爆、出豆":"聞き取り中…温度や1ハゼ、2ハゼ、煎り上げを話してください","此浏览器不支持语音识别，请手动记录":"このブラウザは音声認識に対応していません。手動で記録してください","语音识别出错，请重试或手动记录":"音声認識エラー。再試行するか手動で記録してください","未识别到指令":"コマンドを認識できませんでした","已语音记录":"音声で記録しました","二爆":"2ハゼ","当前 RoR":"現在の RoR","RoR 为平滑后的升温率（°C/min）。参考曲线为虚线。":"RoR は平滑化した昇温率（°C/min）です。参考カーブは破線です。"
+});
+Object.assign(translations.en, {
+  "实时曲线":"Live curve","参考曲线":"Reference curve","不使用参考曲线":"No reference curve","同豆":"same bean","与参考偏差":"Deviation from reference","接近参考曲线":"Close to reference","高于参考曲线":"Above reference","低于参考曲线":"Below reference","语音记录":"Voice logging","开始语音":"Start voice","停止语音":"Stop voice","聆听中…说出温度或一爆、二爆、出豆":"Listening… say a temperature, first crack, second crack, or drop","此浏览器不支持语音识别，请手动记录":"Voice recognition is not supported in this browser. Please log manually","语音识别出错，请重试或手动记录":"Voice recognition error. Retry or log manually","未识别到指令":"Command not recognized","已语音记录":"Logged by voice","二爆":"Second crack","当前 RoR":"Current RoR","RoR 为平滑后的升温率（°C/min）。参考曲线为虚线。":"RoR is the smoothed rate of rise (°C/min). The reference curve is dashed."
 });
 const homeQuote = () => "I have measured out my life<br>with coffee spoons.<small>— T. S. Eliot</small>";
 
@@ -563,6 +573,7 @@ function live() {
         <div class="minute-hint" id="minute-hint">${minuteHint(sec)}</div>
       </div>
     </section>
+    ${liveCurveCard(a)}
     ${liveTargetCard(a)}
     <section class="section live-tools">
       <div class="section-head compact-head"><h2>操作记录</h2><span class="subtle">${esc(m.name)}</span></div>
@@ -824,25 +835,100 @@ function chartLine(points) {
   return points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
 }
 
-function roastChart(entries) {
-  const samples = entries
+function tempSamples(entries = []) {
+  return entries
+    .filter((entry) => hasEntryTime(entry) && String(entry.temperature ?? "").trim() !== "")
     .map((entry) => ({ seconds: Number(entry.seconds), temperature: Number(entry.temperature) }))
-    .filter((entry, index) => hasEntryTime(entries[index]) && String(entries[index].temperature || "").trim() && Number.isFinite(entry.seconds) && Number.isFinite(entry.temperature))
+    .filter((entry) => Number.isFinite(entry.seconds) && Number.isFinite(entry.temperature))
     .sort((a, b) => a.seconds - b.seconds);
-  if (samples.length < 2) return `<div class="empty chart-empty">至少记录两次温度后，才能生成曲线。</div>`;
+}
+
+// Smoothed RoR (°C/min): slope over a >=30s look-back window (when available),
+// then a [1,2,1] weighted moving average to suppress manual-entry noise.
+function smoothedRor(samples = []) {
+  const raw = [];
+  for (let i = 1; i < samples.length; i += 1) {
+    let j = i - 1;
+    while (j > 0 && samples[i].seconds - samples[j].seconds < 30) j -= 1;
+    const dt = samples[i].seconds - samples[j].seconds;
+    if (dt > 0) raw.push({ seconds: samples[i].seconds, value: (samples[i].temperature - samples[j].temperature) / dt * 60 });
+  }
+  return raw.map((item, index) => {
+    const prev = raw[index - 1], next = raw[index + 1];
+    if (!prev || !next) return item;
+    return { seconds: item.seconds, value: (prev.value + item.value * 2 + next.value) / 4 };
+  });
+}
+
+function interpTemp(samples = [], seconds = 0) {
+  if (!samples.length || seconds < samples[0].seconds || seconds > samples[samples.length - 1].seconds) return null;
+  for (let i = 1; i < samples.length; i += 1) {
+    if (seconds <= samples[i].seconds) {
+      const a = samples[i - 1], b = samples[i];
+      if (b.seconds === a.seconds) return b.temperature;
+      return a.temperature + (b.temperature - a.temperature) * (seconds - a.seconds) / (b.seconds - a.seconds);
+    }
+  }
+  return samples[samples.length - 1].temperature;
+}
+
+// Current-vs-reference temperature difference at the latest current sample.
+function referenceDeviation(currentEntries = [], referenceEntries = []) {
+  const current = tempSamples(currentEntries);
+  const reference = tempSamples(referenceEntries);
+  if (!current.length || reference.length < 2) return null;
+  const latest = current[current.length - 1];
+  const refTemp = interpTemp(reference, latest.seconds);
+  if (refTemp === null) return null;
+  return { seconds: latest.seconds, currentTemp: latest.temperature, referenceTemp: refTemp, diff: latest.temperature - refTemp };
+}
+
+function referenceBatchFor(active) {
+  return state.batches.find((batch) => batch.id === active?.referenceBatchId) || null;
+}
+
+function liveCurveCard(active) {
+  const reference = referenceBatchFor(active);
+  const deviation = reference ? referenceDeviation(active.entries, reference.entries) : null;
+  const ror = smoothedRor(tempSamples(active.entries));
+  const currentRor = ror.length ? ror[ror.length - 1].value : null;
+  const candidates = state.batches
+    .filter((batch) => tempSamples(batch.entries).length >= 2)
+    .slice()
+    .sort((a, b) => (b.beanId === active.beanId) - (a.beanId === active.beanId) || String(b.date || "").localeCompare(String(a.date || "")));
+  const deviationClass = !deviation ? "" : Math.abs(deviation.diff) <= 2 ? "deviation-ok" : Math.abs(deviation.diff) <= 5 ? "deviation-warn" : "deviation-bad";
+  const deviationText = !deviation ? "" : Math.abs(deviation.diff) <= 2 ? "接近参考曲线" : deviation.diff > 0 ? "高于参考曲线" : "低于参考曲线";
+  return `<section class="section live-curve">
+    <div class="section-head"><h2>实时曲线</h2><span class="subtle">当前 RoR ${currentRor === null ? "—" : `${currentRor.toFixed(1)} °C/min`}</span></div>
+    <div class="reference-row">
+      <label><span>参考曲线</span><select data-reference-batch>
+        <option value="">不使用参考曲线</option>
+        ${candidates.map((batch) => `<option value="${esc(batch.id)}" ${batch.id === active.referenceBatchId ? "selected" : ""}>${esc(displayDate(batch.date))} #${esc(batch.roastNo || "")} ${esc(bean(batch.beanId)?.name || "")}${batch.beanId === active.beanId ? " · 同豆" : ""}</option>`).join("")}
+      </select></label>
+      ${deviation ? `<div class="deviation-badge ${deviationClass}"><span>与参考偏差</span><b>${deviation.diff >= 0 ? "+" : ""}${deviation.diff.toFixed(1)}°C</b><small>${deviationText}</small></div>` : ""}
+    </div>
+    ${roastChart(active.entries, reference?.entries)}
+    <div class="voice-row">
+      <button type="button" class="voice-btn ${voiceListening ? "listening" : ""}" data-voice-toggle>${voiceListening ? "停止语音" : "开始语音"}</button>
+      <span class="voice-status" id="voice-status">${esc(voiceStatusText)}</span>
+    </div>
+  </section>`;
+}
+
+function roastChart(entries, referenceEntries = null) {
+  const samples = tempSamples(entries);
+  const reference = tempSamples(referenceEntries || []);
+  if (samples.length < 2 && reference.length < 2) return `<div class="empty chart-empty">至少记录两次温度后，才能生成曲线。</div>`;
 
   const width = 360, height = 232, left = 38, right = 35, top = 20, bottom = 34;
   const plotWidth = width - left - right, plotHeight = height - top - bottom;
-  const maxSeconds = Math.max(60, ...samples.map((item) => item.seconds));
-  const temperatures = samples.map((item) => item.temperature);
+  const all = [...samples, ...reference];
+  const maxSeconds = Math.max(60, ...all.map((item) => item.seconds));
+  const temperatures = all.map((item) => item.temperature);
   const minTemp = Math.floor((Math.min(...temperatures) - 5) / 10) * 10;
   const maxTemp = Math.ceil((Math.max(...temperatures) + 5) / 10) * 10;
   const tempRange = Math.max(10, maxTemp - minTemp);
-  const ror = samples.slice(1).map((item, index) => {
-    const previous = samples[index];
-    const seconds = item.seconds - previous.seconds;
-    return seconds > 0 ? { seconds: item.seconds, value: (item.temperature - previous.temperature) / seconds * 60 } : null;
-  }).filter(Boolean);
+  const ror = smoothedRor(samples).map((item) => ({ ...item, value: Math.max(-20, Math.min(40, item.value)) }));
   const rawRorMax = Math.max(10, ...ror.map((item) => item.value));
   const rawRorMin = Math.min(0, ...ror.map((item) => item.value));
   const rorMax = Math.ceil(rawRorMax / 5) * 5;
@@ -852,25 +938,27 @@ function roastChart(entries) {
   const yTemp = (temperature) => top + (maxTemp - temperature) / tempRange * plotHeight;
   const yRor = (value) => top + (rorMax - value) / rorRange * plotHeight;
   const tempPoints = samples.map((item) => [x(item.seconds), yTemp(item.temperature)]);
+  const referencePoints = reference.map((item) => [x(item.seconds), yTemp(item.temperature)]);
   const rorPoints = ror.map((item) => [x(item.seconds), yRor(item.value)]);
   const timeTicks = Array.from({ length: 5 }, (_, index) => Math.round(maxSeconds / 4 * index));
   const tempTicks = Array.from({ length: 5 }, (_, index) => minTemp + tempRange / 4 * index);
   const rorTicks = Array.from({ length: 5 }, (_, index) => rorMin + rorRange / 4 * index);
 
   return `<div class="chart-card">
-    <div class="chart-legend"><span class="temperature-key">温度 °C</span><span class="ror-key">RoR °C/min</span></div>
+    <div class="chart-legend"><span class="temperature-key">温度 °C</span><span class="ror-key">RoR °C/min</span>${reference.length > 1 ? `<span class="reference-key">参考曲线</span>` : ""}</div>
     <svg class="roast-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="烘焙温度与 RoR 曲线">
       ${tempTicks.map((tick, index) => {
         const y = top + plotHeight - plotHeight / 4 * index;
         return `<line class="chart-grid" x1="${left}" y1="${y}" x2="${width - right}" y2="${y}"></line><text class="chart-axis" x="${left - 5}" y="${y + 3}" text-anchor="end">${Math.round(tick)}</text><text class="chart-axis ror-axis" x="${width - right + 5}" y="${y + 3}">${Math.round(rorTicks[index])}</text>`;
       }).join("")}
       ${timeTicks.map((tick) => `<line class="chart-grid vertical" x1="${x(tick)}" y1="${top}" x2="${x(tick)}" y2="${height - bottom}"></line><text class="chart-axis" x="${x(tick)}" y="${height - 12}" text-anchor="middle">${fmt(tick)}</text>`).join("")}
-      <polyline class="chart-line temperature-line" points="${chartLine(tempPoints)}"></polyline>
+      ${referencePoints.length > 1 ? `<polyline class="chart-line reference-line" points="${chartLine(referencePoints)}"></polyline>` : ""}
+      ${tempPoints.length > 1 ? `<polyline class="chart-line temperature-line" points="${chartLine(tempPoints)}"></polyline>` : ""}
       ${rorPoints.length > 1 ? `<polyline class="chart-line ror-line" points="${chartLine(rorPoints)}"></polyline>` : ""}
       ${tempPoints.map(([cx, cy]) => `<circle class="chart-dot temperature-dot" cx="${cx}" cy="${cy}" r="2.7"></circle>`).join("")}
       ${rorPoints.map(([cx, cy]) => `<circle class="chart-dot ror-dot" cx="${cx}" cy="${cy}" r="2.4"></circle>`).join("")}
     </svg>
-    <p class="chart-note">RoR 按相邻两次温度记录自动计算。每分钟至少记录一次温度，曲线会更有参考价值。</p>
+    <p class="chart-note">RoR 为平滑后的升温率（°C/min）。参考曲线为虚线。</p>
   </div>`;
 }
 
@@ -1794,6 +1882,109 @@ function preserveSetup() {
   return state.route;
 }
 
+
+const voiceCommands = [
+  ["二爆", ["二爆", "2ハゼ", "二ハゼ", "second crack"]],
+  ["一爆", ["一爆", "1ハゼ", "一ハゼ", "first crack"]],
+  ["出豆", ["出豆", "出锅", "煎り上げ", "煎りあげ", "drop"]],
+  ["最低温度", ["回温点", "最低温度", "ボトム", "turning point"]],
+  ["美拉德", ["美拉德", "メイラード", "maillard"]]
+];
+
+function parseSpokenTemperature(text = "") {
+  const normalized = String(text).replace(/[，,]/g, "");
+  const digit = normalized.match(/(\d{2,3}(?:\.\d+)?)/);
+  if (digit) {
+    const value = Number(digit[1]);
+    if (value >= 50 && value <= 260) return value;
+  }
+  const digits = { "零":0, "〇":0, "一":1, "二":2, "两":2, "三":3, "四":4, "五":5, "六":6, "七":7, "八":8, "九":9 };
+  const match = normalized.match(/([零〇一二两三四五六七八九]+百[零〇一二两三四五六七八九十]*)(?:点([零〇一二两三四五六七八九]))?/);
+  if (!match) return null;
+  const [hundredsPart, rest = ""] = match[1].split("百");
+  let value = (digits[hundredsPart] ?? 1) * 100;
+  if (rest.includes("十")) {
+    const [tensPart, onesPart = ""] = rest.split("十");
+    value += (tensPart ? digits[tensPart] ?? 0 : 1) * 10 + (onesPart ? digits[onesPart] ?? 0 : 0);
+  } else if (rest) value += digits[rest] ?? 0;
+  if (match[2]) value += (digits[match[2]] ?? 0) / 10;
+  return value >= 50 && value <= 260 ? value : null;
+}
+
+function recordVoiceEvent(name, temperature) {
+  if (!state.active) return;
+  const seconds = elapsed();
+  const temp = temperature ?? (name === "美拉德" ? state.active.maillardTemp : state.active.tempValue || "");
+  const existing = state.active.entries.find((item) => item.event === name);
+  const entry = { id: existing?.id || uid(), seconds, temperature: temp === "" ? "" : String(temp), event: name };
+  if (existing) Object.assign(existing, entry); else state.active.entries.push(entry);
+  if (temperature !== null && temperature !== undefined) state.active.tempValue = String(temperature);
+  if (name === "一爆" && !state.active.stopwatchStartedAt && !state.active.stopwatchSeconds) state.active.stopwatchStartedAt = Date.now();
+  save();
+  if (name === "出豆") { stopVoice(); finish(); }
+  else render();
+  toast(`已语音记录：${name}`);
+}
+
+function handleVoiceTranscript(transcript = "") {
+  const text = String(transcript).trim();
+  if (!text || !state.active) return;
+  const lower = text.toLowerCase();
+  const command = voiceCommands.find(([, words]) => words.some((word) => lower.includes(word.toLowerCase())));
+  const temperature = parseSpokenTemperature(text);
+  if (command) { recordVoiceEvent(command[0], temperature); return; }
+  if (temperature !== null) {
+    state.active.entries.push({ id: uid(), seconds: elapsed(), temperature: String(temperature), event: "" });
+    state.active.tempValue = String(temperature);
+    save(); render(); toast(`已语音记录：${temperature}°C`);
+    return;
+  }
+  voiceStatusText = "未识别到指令";
+  const el = document.querySelector("#voice-status");
+  if (el) el.textContent = translateText(voiceStatusText);
+}
+
+function stopVoice() {
+  voiceListening = false;
+  try { voiceRecognition?.stop(); } catch {}
+  voiceRecognition = null;
+}
+
+function toggleVoice() {
+  if (voiceListening) { stopVoice(); voiceStatusText = ""; render(); return; }
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) {
+    voiceStatusText = "此浏览器不支持语音识别，请手动记录";
+    render(); toast(voiceStatusText);
+    return;
+  }
+  const recognition = new Recognition();
+  recognition.lang = state.language === "ja" ? "ja-JP" : state.language === "en" ? "en-US" : "zh-CN";
+  recognition.continuous = true;
+  recognition.interimResults = false;
+  recognition.onresult = (event) => {
+    for (let i = event.resultIndex; i < event.results.length; i += 1) {
+      if (event.results[i].isFinal) handleVoiceTranscript(event.results[i][0].transcript);
+    }
+  };
+  recognition.onerror = () => {
+    voiceListening = false; voiceRecognition = null;
+    voiceStatusText = "语音识别出错，请重试或手动记录";
+    if (state.route === "live") render();
+    toast(voiceStatusText);
+  };
+  recognition.onend = () => {
+    if (voiceListening && voiceRecognition === recognition) {
+      try { recognition.start(); } catch { voiceListening = false; }
+    }
+  };
+  voiceRecognition = recognition;
+  voiceListening = true;
+  voiceStatusText = "聆听中…说出温度或一爆、二爆、出豆";
+  try { recognition.start(); } catch { voiceListening = false; voiceStatusText = "语音识别出错，请重试或手动记录"; }
+  render();
+}
+
 function bind() {
   document.querySelectorAll("[data-route]").forEach((el) => el.addEventListener("click", () => {
     if (el.dataset.route === "manual") { state.manualDraft = null; state.manualRows = null; state.editBatchId = null; }
@@ -1810,6 +2001,8 @@ function bind() {
   document.querySelectorAll("[data-start]").forEach((el) => el.addEventListener("click", startRoast));
   document.querySelector("[data-toggle-roast-timer]")?.addEventListener("click", startLiveTimer);
   document.querySelector("[data-record-temp]")?.addEventListener("click", () => recordTemp());
+  document.querySelector("[data-reference-batch]")?.addEventListener("change", (e) => { state.active.referenceBatchId = e.target.value || null; save(); render(); });
+  document.querySelector("[data-voice-toggle]")?.addEventListener("click", toggleVoice);
   document.querySelector("#live-temperature")?.addEventListener("keydown", (e) => { if (e.key === "Enter") recordTemp(); });
   document.querySelector("#live-temperature")?.addEventListener("input", (e) => setLiveTemperature(e.target.value, false));
   document.querySelector("#live-temperature")?.addEventListener("change", (e) => setLiveTemperature(e.target.value, true));
@@ -1973,5 +2166,5 @@ function bind() {
 }
 
 setupAnalytics();
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js?v=70");
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js?v=71");
 render();

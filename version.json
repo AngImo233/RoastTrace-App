@@ -1,5 +1,5 @@
 {
-  "version": "V1.16",
-  "releasedAt": "2026-06-21",
-  "notes": "Keeps the home quote in English for every language and fixes live temperature typing on mobile."
+  "version": "V1.17",
+  "releasedAt": "2026-12-25",
+  "notes": "Adds live smoothed RoR curve, reference-curve overlay with deviation, and voice logging during roasting."
 }
